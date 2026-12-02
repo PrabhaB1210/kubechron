@@ -1,0 +1,78 @@
+{#- Job spec shared by every CronJob and the seed Job.
+    Mirrors backend/app/catalog.py:job_spec() so dashboard-created and
+    Ansible-created jobs look identical. -#}
+{% macro job_spec(t, cronjob, trigger, indent) -%}
+{% filter indent(indent, first=True) %}
+backoffLimit: {{ t.backoff_limit | default(2) }}
+activeDeadlineSeconds: {{ t.deadline | default(300) }}
+{% if t.completions is defined %}
+completionMode: Indexed
+completions: {{ t.completions }}
+parallelism: {{ t.parallelism | default(2) }}
+{% endif %}
+{% if t.ttl is defined %}
+ttlSecondsAfterFinished: {{ t.ttl }}
+{% endif %}
+podFailurePolicy:
+  rules:
+    - action: FailJob            # exit code 42 = "do not retry"
+      onExitCodes: { containerName: task, operator: In, values: [42] }
+    - action: Ignore             # node drain / eviction is not the task's fault
+      onPodConditions: [{ type: DisruptionTarget }]
+template:
+  metadata:
+    labels:
+      app.kubernetes.io/part-of: kubechron
+      app.kubernetes.io/component: worker
+      kubechron/task: {{ t.name }}
+      kubechron/trigger: {{ trigger }}
+{% if cronjob %}
+      kubechron/cronjob: {{ cronjob }}
+{% endif %}
+  spec:
+    restartPolicy: Never
+    serviceAccountName: kubechron-worker
+    automountServiceAccountToken: false
+    securityContext: { runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000 }
+    initContainers:
+      - name: wait-for-db
+        image: {{ images.worker }}
+        imagePullPolicy: {{ image_pull_policy }}
+        command: ["sh", "-c", "until pg_isready -h \"$DB_HOST\" -p \"$DB_PORT\" -t 2; do echo waiting for postgres; sleep 2; done"]
+        envFrom: [{ configMapRef: { name: kubechron-config } }]
+        resources:
+          requests: { cpu: 10m, memory: 16Mi }
+          limits:   { cpu: 100m, memory: 64Mi }
+    containers:
+      - name: task
+        image: {{ images.worker }}
+        imagePullPolicy: {{ image_pull_policy }}
+        args: ["{{ t.task | default(t.name) }}"]
+        envFrom:
+          - configMapRef: { name: kubechron-config }
+          - secretRef: { name: kubechron-db }
+          - configMapRef: { name: kubechron-smtp }
+          - secretRef: { name: kubechron-smtp }
+        env:
+          - { name: TRIGGER, value: "{{ trigger }}" }
+          - { name: CRONJOB_NAME, value: "{{ cronjob }}" }
+          - { name: JOB_NAME, valueFrom: { fieldRef: { fieldPath: "metadata.labels['job-name']" } } }
+          - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+          - { name: POD_NAMESPACE, valueFrom: { fieldRef: { fieldPath: metadata.namespace } } }
+{% for k, v in (t.params | default({})).items() %}
+          - { name: {{ k }}, value: "{{ v }}" }
+{% endfor %}
+{% if t.completions is defined %}
+          - { name: TOTAL_SHARDS, value: "{{ t.completions }}" }
+{% endif %}
+        volumeMounts:
+          - { name: data, mountPath: /data }
+        resources:
+          requests: { cpu: 50m, memory: 64Mi }
+          limits:   { cpu: 500m, memory: 256Mi }
+        securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
+    volumes:
+      - name: data
+        persistentVolumeClaim: { claimName: kubechron-data }
+{% endfilter %}
+{%- endmacro %}

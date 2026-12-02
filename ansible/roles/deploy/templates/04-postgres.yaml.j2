@@ -1,0 +1,70 @@
+# PostgreSQL 16 as a StatefulSet with its own persistent volume.
+# The schema ConfigMap is mounted into /docker-entrypoint-initdb.d so the
+# tables are created automatically on first start.
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron, app.kubernetes.io/component: database }
+spec:
+  selector: { app.kubernetes.io/name: postgres }
+  ports:
+    - port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron, app.kubernetes.io/component: database }
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: postgres }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+        app.kubernetes.io/part-of: kubechron
+        app.kubernetes.io/component: database
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports: [{ containerPort: 5432 }]
+          env:
+            - { name: POSTGRES_DB,   valueFrom: { configMapKeyRef: { name: kubechron-config, key: DB_NAME } } }
+            - { name: POSTGRES_USER, valueFrom: { configMapKeyRef: { name: kubechron-config, key: DB_USER } } }
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: kubechron-db, key: DB_PASSWORD } } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          volumeMounts:
+            - { name: pgdata, mountPath: /var/lib/postgresql/data }
+            - { name: schema, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\""] }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits:   { cpu: "1",  memory: 512Mi }
+      volumes:
+        - name: schema
+          configMap: { name: kubechron-db-schema }
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes: ["ReadWriteOnce"]
+{% if storage_class %}
+        storageClassName: {{ storage_class }}
+{% endif %}
+        resources:
+          requests:
+            storage: {{ postgres_volume_size }}

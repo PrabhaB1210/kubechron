@@ -1,0 +1,57 @@
+---
+# Checks the tools, starts minikube if needed and confirms the cluster answers.
+- name: Docker Hub needs a user name
+  ansible.builtin.assert:
+    that: dockerhub_user | length > 0
+    fail_msg: "image_builder is 'dockerhub' but dockerhub_user is empty. Run with -e dockerhub_user=<your Docker Hub name>"
+  when: image_builder == 'dockerhub'
+
+- name: Check that required command-line tools are installed
+  ansible.builtin.command: "which {{ item }}"
+  loop: "{{ ['docker', 'kubectl'] + (['minikube'] if use_minikube | bool else []) + (['kind'] if (image_builder == 'kind' or registry_cluster == 'kind') else []) }}"
+  changed_when: false
+  register: tools
+  failed_when: tools.rc != 0
+
+- name: Check the Python 'kubernetes' library used by kubernetes.core
+  ansible.builtin.command: "{{ ansible_playbook_python }} -c 'import kubernetes; print(kubernetes.__version__)'"
+  changed_when: false
+  register: pylib
+  failed_when: false
+
+- name: Explain how to install the missing Python library
+  ansible.builtin.fail:
+    msg: "Run:  pip install kubernetes   (and)   ansible-galaxy collection install -r requirements.yml"
+  when: pylib.rc != 0
+
+- name: Get minikube status
+  ansible.builtin.command: "minikube status -p {{ minikube_profile }} --format={{ '{{' }}.Host{{ '}}' }}"
+  register: mk_status
+  changed_when: false
+  failed_when: false
+  when: use_minikube | bool
+
+- name: Start minikube (first run takes a few minutes)
+  ansible.builtin.command: >
+    minikube start -p {{ minikube_profile }} --cpus={{ minikube_cpus }} --memory={{ minikube_memory }}
+  when:
+    - use_minikube | bool
+    - manage_minikube | bool
+    - "'Running' not in (mk_status.stdout | default(''))"
+
+- name: Confirm the Kubernetes API server is reachable
+  ansible.builtin.command: kubectl version -o json
+  register: kver
+  changed_when: false
+  retries: 10
+  delay: 6
+  until: kver.rc == 0
+
+- name: Show cluster version
+  ansible.builtin.debug:
+    msg: "Kubernetes server {{ (kver.stdout | from_json).serverVersion.gitVersion }}  (CronJob timeZone needs 1.27+)"
+
+- name: Generate a build id (used to roll out new pods after a rebuild)
+  ansible.builtin.set_fact:
+    build_id: "{{ lookup('pipe', 'date +%Y%m%d%H%M%S') }}"
+  when: build_id is not defined

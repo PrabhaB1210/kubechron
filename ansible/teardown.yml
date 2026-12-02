@@ -1,0 +1,27 @@
+---
+# Removes everything (namespace, jobs, data volumes):
+#     ansible-playbook teardown.yml
+# Keep minikube running; add -e stop_minikube=true to stop it as well.
+- name: Remove KubeChron
+  hosts: control
+  gather_facts: false
+  vars:
+    stop_minikube: false
+  tasks:
+    - name: Delete the namespace (deletes every object inside it)
+      kubernetes.core.k8s:
+        state: absent
+        kind: Namespace
+        name: "{{ k8s_namespace }}"
+        wait: true
+        wait_timeout: 180
+
+    - name: Delete rendered manifests
+      ansible.builtin.file:
+        path: "{{ manifests_dir }}"
+        state: absent
+
+    - name: Stop minikube
+      ansible.builtin.command: minikube stop -p {{ minikube_profile }}
+      when: stop_minikube | bool and image_builder == 'minikube'
+      changed_when: true

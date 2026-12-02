@@ -1,0 +1,57 @@
+# The backend may manage Jobs/CronJobs, read pods/logs/events, scale two Deployments and delete pods in
+# THIS namespace only (least privilege). Worker pods get no API access.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubechron-backend
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubechron-worker
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kubechron-backend
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["delete"]                    # self-healing demo: kill a pod, the controller recreates it
+  - apiGroups: [""]
+    resources: ["services", "persistentvolumeclaims"]
+    verbs: ["get", "list", "watch"]      # Orchestration page
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "patch", "update"]    # scale frontend/backend from the dashboard
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kubechron-backend
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+subjects:
+  - kind: ServiceAccount
+    name: kubechron-backend
+    namespace: {{ k8s_namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: kubechron-backend

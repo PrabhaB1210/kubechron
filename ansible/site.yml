@@ -1,0 +1,30 @@
+---
+# One command to build and deploy everything:
+#     ansible-playbook site.yml
+# Useful options:
+#     -e demo_mode=false        production schedules instead of short demo ones
+#     --tags deploy             only re-apply manifests (skip image build)
+#     --skip-tags build         same as above
+#     -e smtp_mode=external     real SMTP (see secrets.yml.example)
+#     -e image_builder=dockerhub -e dockerhub_user=<name>   push to / pull from Docker Hub
+#     -e jenkins_enabled=true   also deploy Jenkins (CI) as a pod
+- name: Deploy KubeChron - Kubernetes Job & CronJob Automation
+  hosts: control
+  gather_facts: false
+  pre_tasks:
+    - name: Check for a secrets file (SMTP password, Docker Hub token, Jenkins password)
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/secrets.yml"
+      register: secrets_file
+      tags: [always]
+    - name: Load secrets.yml (encrypt it with ansible-vault encrypt, then add --ask-vault-pass)
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/secrets.yml"
+      when: secrets_file.stat.exists
+      no_log: true
+      tags: [always]
+  roles:
+    - { role: prerequisites, tags: [always] }
+    - { role: build,         tags: [build] }
+    - { role: deploy,        tags: [deploy] }
+    - { role: verify,        tags: [verify] }

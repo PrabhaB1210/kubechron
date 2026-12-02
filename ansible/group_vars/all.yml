@@ -1,0 +1,155 @@
+# =====================================================================
+#  KubeChron - Campus Data Operations (RVCE). All settings in one place. Change values here, then run:
+#      ansible-playbook site.yml
+# =====================================================================
+
+project_root: "{{ playbook_dir }}/.."
+k8s_namespace: kubechron
+app_version: "1.0.0"
+
+# ---- how images get into the cluster -------------------------------
+# minikube : build inside minikube's Docker (no registry needed)  <- default
+# docker   : Docker Desktop's built-in Kubernetes (shares the local Docker)
+# kind     : build locally, then `kind load docker-image`
+# dockerhub: build, push to Docker Hub and let the cluster PULL the images (CI/CD style)
+#            needs dockerhub_user (+ `docker login`, or dockerhub_token in secrets.yml)
+image_builder: minikube
+registry_cluster: minikube     # which local cluster to use when image_builder is dockerhub (minikube | docker | kind)
+use_minikube: "{{ image_builder == 'minikube' or (image_builder == 'dockerhub' and registry_cluster == 'minikube') }}"
+minikube_profile: minikube
+manage_minikube: true          # start minikube automatically if it is stopped
+minikube_cpus: 2
+minikube_memory: 4096
+kind_cluster: kind
+
+# ---- Docker Hub -----------------------------------------------------
+dockerhub_user: ""             # your Docker Hub username, e.g. "rvce-student"  (images become <user>/kubechron-backend ...)
+dockerhub_token: ""            # Docker Hub access token  -> put it in secrets.yml, never in this file
+image_tag: "{{ app_version }}" # Jenkins uses  <build number>-<git short sha>
+image_prefix: "{{ (dockerhub_user ~ '/kubechron-') if image_builder == 'dockerhub' else 'kubechron/' }}"
+images:
+  backend:  "{{ image_prefix }}backend:{{ image_tag }}"
+  frontend: "{{ image_prefix }}frontend:{{ image_tag }}"
+  worker:   "{{ image_prefix }}worker:{{ image_tag }}"
+  jenkins:  "{{ image_prefix }}jenkins:{{ image_tag }}"
+image_pull_policy: "{{ 'Always' if image_builder == 'dockerhub' else 'IfNotPresent' }}"
+build_images: "{{ ['backend', 'frontend', 'worker'] + (['jenkins'] if jenkins_enabled | bool else []) }}"
+
+# ---- Git ------------------------------------------------------------
+git_repo_url: ""               # e.g. https://github.com/<you>/kubechron  (shown on the CI/CD page, polled by Jenkins)
+git_branch: main
+
+# ---- e-mail (shortage notices) --------------------------------------
+# mailhog  : in-cluster test inbox - every notice is captured and shown on the dashboard's Mail inbox page (safe demo)
+# external : a real SMTP server. Put smtp_user / smtp_password in secrets.yml (ansible-vault).
+smtp_mode: mailhog
+smtp_host: smtp.gmail.com      # used when smtp_mode is external
+smtp_port: 587
+smtp_tls: starttls             # starttls | ssl | none
+smtp_from: ""                  # sender address, e.g. "RVCE Attendance <you@gmail.com>" (defaults to smtp_user)
+smtp_user: ""                  # secrets.yml
+smtp_password: ""              # secrets.yml  (Gmail: an App Password, not your normal password)
+smtp_test_recipient: ""        # when set, EVERY notice goes to this address instead of the students (safe testing)
+college_name: "RV College of Engineering"
+
+# ---- Jenkins (optional CI server running as a pod) -------------------
+jenkins_enabled: false         # true -> deploys Jenkins + builds the Jenkins image (see docs/CICD.md)
+jenkins_node_port: 32000
+jenkins_job_name: kubechron
+jenkins_admin_password: "change-me-please"   # secrets.yml
+
+# ---- database ------------------------------------------------------
+db_name: kubechron
+db_user: kubechron
+# For a real deployment keep this in an Ansible Vault file:
+#   ansible-vault encrypt_string 'MyStr0ngPass' --name db_password
+db_password: "kubechron-demo-2026"
+
+# ---- storage -------------------------------------------------------
+data_volume_size: 2Gi          # reports, backups, logs, class registers, results (shared by all jobs)
+postgres_volume_size: 1Gi
+storage_class: ""              # empty = cluster default (minikube: standard)
+
+# ---- networking ----------------------------------------------------
+frontend_node_port: 30080
+frontend_replicas: 2
+backend_replicas: 1
+
+# ---- scheduling ----------------------------------------------------
+timezone: Asia/Kolkata
+# demo_mode: true  -> short schedules so you SEE runs during a viva
+# demo_mode: false -> realistic production schedules
+demo_mode: true
+seed_demo_data: true
+
+# Every scheduled task. Ansible turns each entry into a Kubernetes CronJob.
+kubechron_tasks:
+  - name: daily-report                  # morning campus summary
+    demo_schedule: "*/5 * * * *"
+    prod_schedule: "0 8 * * *"          # every day at 08:00
+    concurrency: Forbid
+    backoff_limit: 2
+    deadline: 300
+    params: { REPORT_WINDOW_HOURS: "24" }
+
+  - name: db-backup                     # student database backup
+    demo_schedule: "*/3 * * * *"
+    prod_schedule: "0 2 * * *"          # nightly at 02:00
+    concurrency: Forbid                 # never run two backups at once
+    backoff_limit: 3
+    deadline: 600
+    params: { RETENTION: "5" }
+
+  - name: log-cleanup                   # college-portal logs
+    demo_schedule: "*/4 * * * *"
+    prod_schedule: "0 * * * *"          # hourly
+    concurrency: Forbid
+    backoff_limit: 1
+    deadline: 300
+    params: { MAX_AGE_MINUTES: "60", COMPRESS_OVER_KB: "64", DRY_RUN: "false" }
+
+  - name: attendance-report             # shortage list (below 75%)
+    demo_schedule: "*/6 * * * *"
+    prod_schedule: "0 18 * * 1-5"       # weekdays at 18:00
+    concurrency: Forbid
+    backoff_limit: 2
+    deadline: 300
+    params: { THRESHOLD: "75", WINDOW_DAYS: "30" }
+
+  - name: attendance-import             # class-register CSVs -> attendance table
+    demo_schedule: "*/2 * * * *"
+    prod_schedule: "*/30 8-17 * * 1-5"  # every 30 min during college hours
+    concurrency: Forbid
+    backoff_limit: 2
+    deadline: 300
+    params: { MAX_BAD_ROWS_PCT: "20" }
+
+  - name: shortage-notifier             # emails students below 75%
+    demo_schedule: "*/5 * * * *"
+    prod_schedule: "15 18 * * 1-5"      # weekdays 18:15, after the attendance report
+    concurrency: Forbid
+    backoff_limit: 4                    # gateway timeouts are retried up to 4 times
+    deadline: 300
+    params: { THRESHOLD: "75", WINDOW_DAYS: "30", FAIL_RATE: "0.3", GATEWAY_DELAY_SECONDS: "2", FATAL: "false" }
+
+  - name: results-processor             # internal-assessment results per department
+    demo_schedule: "*/15 * * * *"
+    prod_schedule: "30 1 * * *"
+    concurrency: Forbid
+    backoff_limit: 3
+    deadline: 900
+    suspend: true                       # heavier job: start it from the dashboard
+    completions: 4                      # Indexed Job: one pod per department (CSE, ISE, ECE, AIML)...
+    parallelism: 2                      # ...2 pods at a time
+    params: { ASSESSMENT: "IA-1", PASS_MARKS: "20", STEP_DELAY_SECONDS: "8" }
+
+  - name: health-check                  # keeps the platform honest
+    demo_schedule: "* * * * *"
+    prod_schedule: "*/5 * * * *"
+    concurrency: Replace                # a stuck probe is replaced by a fresh one
+    backoff_limit: 0
+    deadline: 60
+    params: { TIMEOUT_SECONDS: "3" }
+
+# Where rendered manifests are written (handy to inspect or `kubectl apply -f`)
+manifests_dir: "{{ project_root }}/build/manifests"

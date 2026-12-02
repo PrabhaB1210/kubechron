@@ -1,0 +1,90 @@
+# Configuration is kept out of the images: a ConfigMap for settings,
+# a Secret for the password and a ConfigMap holding the SQL schema.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubechron-config
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+data:
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_NAME: {{ db_name }}
+  DB_USER: {{ db_user }}
+  DATA_DIR: /data
+  TZ: {{ timezone }}
+  HEALTH_TARGETS: "backend=http://kubechron-backend:8000/api/health,frontend=http://kubechron-frontend:8080/healthz,postgres=tcp://postgres:5432"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kubechron-db
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+type: Opaque
+stringData:
+  DB_PASSWORD: "{{ db_password }}"
+---
+# ---- SMTP: settings in a ConfigMap, password in a Secret. Worker pods (shortage-notifier, smtp-test) read both.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubechron-smtp
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+data:
+  SMTP_MODE: "{{ smtp_mode }}"
+  SMTP_HOST: "{{ 'mailhog' if smtp_mode == 'mailhog' else smtp_host }}"
+  SMTP_PORT: "{{ '1025' if smtp_mode == 'mailhog' else smtp_port }}"
+  SMTP_TLS: "{{ 'none' if smtp_mode == 'mailhog' else smtp_tls }}"
+  SMTP_FROM: "{{ smtp_from if smtp_from else ('RVCE Attendance <attendance@kubechron.local>' if smtp_mode == 'mailhog' else smtp_user) }}"
+  SMTP_TIMEOUT: "15"
+  NOTIFY_OVERRIDE_TO: "{{ smtp_test_recipient }}"
+  COLLEGE_NAME: "{{ college_name }}"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kubechron-smtp
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+type: Opaque
+stringData:
+  SMTP_USER: "{{ '' if smtp_mode == 'mailhog' else smtp_user }}"
+  SMTP_PASSWORD: "{{ '' if smtp_mode == 'mailhog' else smtp_password }}"
+---
+# ---- Platform integrations shown on the CI/CD and Mail pages (all optional)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubechron-platform
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+data:
+  MAILHOG_URL: "{{ 'http://mailhog:8025' if smtp_mode == 'mailhog' else '' }}"
+  GIT_REPO_URL: "{{ git_repo_url }}"
+  GIT_BRANCH: "{{ git_branch }}"
+  DOCKERHUB_USER: "{{ dockerhub_user }}"
+  JENKINS_URL: "{{ 'http://jenkins:8080' if jenkins_enabled | bool else '' }}"
+  JENKINS_JOB: "{{ jenkins_job_name }}"
+  JENKINS_USER: admin
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kubechron-platform
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+type: Opaque
+stringData:
+  JENKINS_PASSWORD: "{{ jenkins_admin_password if jenkins_enabled | bool else '' }}"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kubechron-db-schema
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+data:
+  01-schema.sql: |
+    {{ lookup('file', project_root + '/db/schema.sql') | indent(4) }}

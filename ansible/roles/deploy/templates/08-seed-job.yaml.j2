@@ -1,0 +1,15 @@
+{% from '_job_spec.j2' import job_spec with context %}
+# One-off Job that loads demo data (students, attendance, sample logs, CSV files).
+{% set seed = {'name': 'seed', 'task': 'seed', 'backoff_limit': 4, 'deadline': 300, 'ttl': 86400,
+               'params': {'SEED_SAMPLES': 'true'}} %}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: kubechron-seed
+  namespace: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/part-of: kubechron
+    kubechron/task: seed
+    kubechron/trigger: adhoc
+spec:
+{{ job_spec(seed, '', 'adhoc', 2) }}

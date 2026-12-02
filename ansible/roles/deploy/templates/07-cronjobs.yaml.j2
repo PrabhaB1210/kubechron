@@ -1,0 +1,32 @@
+{% from '_job_spec.j2' import job_spec with context %}
+# One CronJob per entry in group_vars/all.yml -> kubechron_tasks
+# Schedules: {{ 'DEMO (short intervals)' if demo_mode else 'PRODUCTION' }}
+{% for t in kubechron_tasks %}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ t.name }}
+  namespace: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/part-of: kubechron
+    kubechron/task: {{ t.name }}
+  annotations:
+    kubechron/created-by: ansible
+    kubechron/production-schedule: "{{ t.prod_schedule }}"
+spec:
+  schedule: "{{ t.demo_schedule if demo_mode else t.prod_schedule }}"
+  timeZone: {{ timezone }}
+  concurrencyPolicy: {{ t.concurrency | default('Forbid') }}
+  suspend: {{ t.suspend | default(false) | lower }}
+  startingDeadlineSeconds: 120        # skip a run that could not start within 2 minutes
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: kubechron
+        kubechron/task: {{ t.name }}
+    spec:
+{{ job_spec(t, t.name, 'scheduled', 6) }}
+{% endfor %}

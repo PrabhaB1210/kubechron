@@ -1,0 +1,50 @@
+# Dashboard (nginx, non-root) exposed on a NodePort.
+apiVersion: v1
+kind: Service
+metadata:
+  name: kubechron-frontend
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron, app.kubernetes.io/component: frontend }
+spec:
+  type: NodePort
+  selector: { app.kubernetes.io/name: kubechron-frontend }
+  ports:
+    - port: 8080
+      targetPort: 8080
+      nodePort: {{ frontend_node_port }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubechron-frontend
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron, app.kubernetes.io/component: frontend }
+spec:
+  replicas: {{ frontend_replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/name: kubechron-frontend }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kubechron-frontend
+        app.kubernetes.io/part-of: kubechron
+        app.kubernetes.io/component: frontend
+      annotations:
+        kubechron/build-id: "{{ build_id }}"
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 101 }
+      containers:
+        - name: web
+          image: {{ images.frontend }}
+          imagePullPolicy: {{ image_pull_policy }}
+          ports: [{ containerPort: 8080 }]
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 15
+          readinessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 25m, memory: 32Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }

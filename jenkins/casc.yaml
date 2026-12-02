@@ -1,0 +1,49 @@
+# Jenkins Configuration as Code. ${...} values come from the jenkins-secrets Secret (environment variables).
+jenkins:
+  systemMessage: "KubeChron CI: Git -> test -> build images (Kaniko pods) -> Docker Hub -> deploy"
+  numExecutors: 0                      # the controller runs nothing; builds run in agent pods
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: admin
+          password: ${JENKINS_ADMIN_PASSWORD}
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+  clouds:
+    - kubernetes:
+        name: kubernetes
+        namespace: ${K8S_NAMESPACE}
+        jenkinsUrl: http://jenkins:8080
+        jenkinsTunnel: jenkins-agent:50000
+        containerCapStr: "3"
+        connectTimeout: 30
+        readTimeout: 60
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: dockerhub
+              description: Docker Hub (push images)
+              username: ${DOCKERHUB_USER}
+              password: ${DOCKERHUB_TOKEN}
+jobs:
+  - script: >
+      pipelineJob('${JENKINS_JOB_NAME}') {
+        description('Build, test, push to Docker Hub and deploy KubeChron')
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote { url('${GIT_REPO_URL}') }
+                branches('*/${GIT_BRANCH}')
+              }
+            }
+            scriptPath('Jenkinsfile')
+          }
+        }
+        triggers { scm('H/2 * * * *') }
+      }

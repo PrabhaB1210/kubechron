@@ -1,0 +1,48 @@
+---
+# 1) render every Jinja2 template to plain YAML  2) apply them in order
+# 3) wait for the database and apps  4) run the seed Job once
+- name: Render manifests
+  ansible.builtin.include_tasks: render.yml
+
+- name: Apply manifests (namespace, config, RBAC, storage, database, apps, CronJobs)
+  kubernetes.core.k8s:
+    state: present
+    apply: true
+    src: "{{ manifests_dir }}/{{ item }}.yaml"
+  loop: "{{ kubechron_manifests }}"
+
+- name: Wait for PostgreSQL to be ready
+  ansible.builtin.command: >
+    kubectl rollout status statefulset/postgres -n {{ k8s_namespace }} --timeout=240s
+  changed_when: false
+
+- name: Wait for backend and frontend Deployments
+  ansible.builtin.command: >
+    kubectl rollout status deployment/{{ item }} -n {{ k8s_namespace }} --timeout=240s
+  loop: [kubechron-backend, kubechron-frontend]
+  changed_when: false
+
+- name: Wait for the MailHog test inbox
+  ansible.builtin.command: >
+    kubectl rollout status deployment/mailhog -n {{ k8s_namespace }} --timeout=180s
+  changed_when: false
+  when: smtp_mode == 'mailhog'
+
+- name: Remove a previous seed Job (Jobs are immutable)
+  kubernetes.core.k8s:
+    state: absent
+    kind: Job
+    name: kubechron-seed
+    namespace: "{{ k8s_namespace }}"
+    delete_options: { propagationPolicy: Background }
+    wait: true
+  when: seed_demo_data | bool
+
+- name: Run the seed Job and wait for it to complete
+  kubernetes.core.k8s:
+    state: present
+    src: "{{ manifests_dir }}/08-seed-job.yaml"
+    wait: true
+    wait_condition: { type: Complete, status: "True" }
+    wait_timeout: 300
+  when: seed_demo_data | bool

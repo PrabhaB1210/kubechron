@@ -1,0 +1,21 @@
+---
+# Renders every template to plain YAML in manifests_dir
+- name: Create the folder for rendered manifests
+  ansible.builtin.file:
+    path: "{{ manifests_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Render Kubernetes manifests from templates
+  ansible.builtin.template:
+    src: "{{ item }}.yaml.j2"
+    dest: "{{ manifests_dir }}/{{ item }}.yaml"
+    mode: "0644"
+  loop: "{{ kubechron_manifests }}"
+
+- name: Render the seed Job manifest
+  ansible.builtin.template:
+    src: 08-seed-job.yaml.j2
+    dest: "{{ manifests_dir }}/08-seed-job.yaml"
+    mode: "0644"
+

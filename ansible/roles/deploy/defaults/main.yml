@@ -1,0 +1,14 @@
+---
+# Applied in this order (namespace first, workloads last)
+_base_manifests:
+  - 00-namespace
+  - 01-config
+  - 02-rbac
+  - 03-storage
+  - 04-postgres
+  - 05-backend
+  - 06-frontend
+  - 07-cronjobs
+
+# Optional pieces are added only when enabled
+kubechron_manifests: "{{ _base_manifests + (['09-mailhog'] if smtp_mode == 'mailhog' else []) + (['10-jenkins'] if jenkins_enabled | bool else []) }}"

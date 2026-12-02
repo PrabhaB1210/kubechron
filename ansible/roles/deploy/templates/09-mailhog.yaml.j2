@@ -1,0 +1,44 @@
+# MailHog: a tiny in-cluster SMTP server that CAPTURES every e-mail instead of delivering it.
+# The shortage-notifier talks real SMTP to mailhog:1025; the dashboard's Mail inbox page shows what arrived.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailhog
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron, app.kubernetes.io/component: mail }
+spec:
+  selector: { app.kubernetes.io/name: mailhog }
+  ports:
+    - { name: smtp, port: 1025, targetPort: 1025 }
+    - { name: http, port: 8025, targetPort: 8025 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailhog
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron, app.kubernetes.io/component: mail }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: mailhog }
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mailhog
+        app.kubernetes.io/part-of: kubechron
+        app.kubernetes.io/component: mail
+    spec:
+      containers:
+        - name: mailhog
+          image: mailhog/mailhog:v1.0.1
+          ports: [{ containerPort: 1025 }, { containerPort: 8025 }]
+          env:
+            - { name: MH_STORAGE, value: memory }
+          readinessProbe:
+            tcpSocket: { port: 1025 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits:   { cpu: 200m, memory: 128Mi }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }

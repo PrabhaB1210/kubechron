@@ -1,0 +1,16 @@
+# Shared volume for everything the jobs produce: reports, backups, logs,
+# class-register inbox and department results. Survives pod deletion and redeploys.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kubechron-data
+  namespace: {{ k8s_namespace }}
+  labels: { app.kubernetes.io/part-of: kubechron }
+spec:
+  accessModes: ["ReadWriteOnce"]   # single-node clusters (minikube) share it between pods
+{% if storage_class %}
+  storageClassName: {{ storage_class }}
+{% endif %}
+  resources:
+    requests:
+      storage: {{ data_volume_size }}

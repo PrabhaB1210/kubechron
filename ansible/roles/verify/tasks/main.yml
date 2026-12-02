@@ -1,0 +1,36 @@
+---
+# Smoke tests: the API answers, the database is connected, CronJobs exist.
+- name: List CronJobs
+  ansible.builtin.command: kubectl get cronjobs -n {{ k8s_namespace }} -o wide
+  register: cj
+  changed_when: false
+
+- name: Call the API health endpoint from inside the cluster
+  ansible.builtin.command: >
+    kubectl exec -n {{ k8s_namespace }} deploy/kubechron-backend --
+    python -c "import urllib.request,json;i=json.load(urllib.request.urlopen('http://localhost:8000/api/info'));print('DB_OK' if i['database'] else 'DB_DOWN', i)"
+  register: api
+  changed_when: false
+  retries: 5
+  delay: 5
+  until: api.rc == 0 and 'DB_OK' in api.stdout
+
+- name: Get the dashboard URL (minikube)
+  ansible.builtin.command: minikube service kubechron-frontend -n {{ k8s_namespace }} -p {{ minikube_profile }} --url
+  register: url
+  changed_when: false
+  failed_when: false
+  when: use_minikube | bool
+
+- name: Deployment summary
+  ansible.builtin.debug:
+    msg:
+      - "KubeChron {{ app_version }} deployed to namespace '{{ k8s_namespace }}'"
+      - "Schedules: {{ 'DEMO (every few minutes)' if demo_mode else 'PRODUCTION' }}"
+      - "{{ cj.stdout_lines }}"
+      - "API: {{ api.stdout }}"
+      - "Dashboard: {{ url.stdout | default('') if (url.stdout | default('')) else 'http://localhost:' ~ frontend_node_port ~ '  (or: kubectl port-forward -n ' ~ k8s_namespace ~ ' svc/kubechron-frontend 8080:8080)' }}"
+      - "If the URL does not open (Docker driver on Windows/Mac): kubectl port-forward -n {{ k8s_namespace }} svc/kubechron-frontend 8080:8080  -> http://localhost:8080"
+      - "Mail: {{ 'MailHog test inbox (open the dashboard -> Mail inbox)' if smtp_mode == 'mailhog' else 'real SMTP via ' ~ smtp_host ~ ':' ~ smtp_port ~ (' - ALL notices go to ' ~ smtp_test_recipient if smtp_test_recipient else '') }}"
+      - "Images: {{ images.worker }}  (pull policy {{ image_pull_policy }})"
+      - "{{ 'Jenkins: kubectl port-forward -n ' ~ k8s_namespace ~ ' svc/jenkins 8081:8080  -> http://localhost:8081  (admin / your jenkins_admin_password)' if jenkins_enabled | bool else 'Jenkins: not deployed (set jenkins_enabled: true - see docs/CICD.md)' }}"

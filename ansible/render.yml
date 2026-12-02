@@ -1,0 +1,7 @@
+# Generate the Kubernetes YAML only (no cluster needed):
+#     ansible-playbook render.yml        -> ../build/manifests/*.yaml
+- hosts: control
+  gather_facts: false
+  vars: { build_id: "manual" }
+  tasks:
+    - ansible.builtin.include_role: { name: deploy, tasks_from: render }

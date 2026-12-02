@@ -1,0 +1,38 @@
+---
+# Trigger any CronJob immediately and show its output:
+#     ansible-playbook run-task.yml -e task=db-backup
+- name: Run a KubeChron task now
+  hosts: control
+  gather_facts: false
+  vars:
+    task: daily-report
+  tasks:
+    - name: Pick a unique Job name
+      ansible.builtin.set_fact:
+        job_name: "{{ task }}-ansible-{{ lookup('pipe', 'date +%H%M%S') }}"
+
+    - name: Create a Job from the CronJob template
+      ansible.builtin.command: >
+        kubectl create job {{ job_name }} --from=cronjob/{{ task }} -n {{ k8s_namespace }}
+      changed_when: true
+
+    - name: Wait for the Job to finish (success or failure)
+      ansible.builtin.shell: |
+        for i in $(seq 1 60); do
+          s=$(kubectl get job {{ job_name }} -n {{ k8s_namespace }} -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
+          case "$s" in *Complete*) echo Complete; exit 0;; *Failed*) echo Failed; exit 0;; esac
+          sleep 3
+        done
+        echo Timeout
+      register: result
+      changed_when: false
+
+    - name: Fetch logs
+      ansible.builtin.command: kubectl logs job/{{ job_name }} -n {{ k8s_namespace }} -c task --tail=50
+      register: logs
+      changed_when: false
+      failed_when: false
+
+    - name: Result
+      ansible.builtin.debug:
+        msg: ["Job {{ job_name }}: {{ result.stdout }}", "{{ logs.stdout_lines }}"]

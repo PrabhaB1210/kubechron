@@ -1,0 +1,12 @@
+# generated / local
+build/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+
+# secrets: never commit these
+ansible/secrets.yml
+*.vault
+.vault-pass
+.env

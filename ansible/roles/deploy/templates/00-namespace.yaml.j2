@@ -1,0 +1,33 @@
+# Namespace with default resource limits and a quota so runaway jobs
+# cannot take over the whole cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ k8s_namespace }}
+  labels:
+    app.kubernetes.io/part-of: kubechron
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: kubechron-defaults
+  namespace: {{ k8s_namespace }}
+spec:
+  limits:
+    - type: Container
+      default:        { cpu: 500m, memory: 256Mi }
+      defaultRequest: { cpu: 50m,  memory: 64Mi }
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: kubechron-quota
+  namespace: {{ k8s_namespace }}
+spec:
+  hard:
+    pods: "40"
+    requests.cpu: "4"
+    requests.memory: {{ "6Gi" if jenkins_enabled | bool else "4Gi" }}
+    limits.cpu: "12"
+    limits.memory: {{ "12Gi" if jenkins_enabled | bool else "8Gi" }}
+    persistentvolumeclaims: "5"
