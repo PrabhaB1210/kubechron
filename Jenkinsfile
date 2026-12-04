@@ -26,7 +26,7 @@ spec:
         requests: { cpu: 100m, memory: 256Mi }
         limits:   { cpu: "1",  memory: 768Mi }
     - name: kaniko
-      image: gcr.io/kaniko-project/executor:debug
+      image: gcr.io/kaniko-project/executor:v1.24.0-debug
       command: [/busybox/cat]
       tty: true
       resources:
@@ -43,7 +43,7 @@ spec:
     }
   }
 
-  options { timeout(time: 30, unit: 'MINUTES'); timestamps(); disableConcurrentBuilds() }
+  options { timeout(time: 30, unit: 'MINUTES'); disableConcurrentBuilds() }
 
   environment {
     DH = credentials('dockerhub')            // gives DH_USR and DH_PSW (masked in the log)
@@ -99,7 +99,7 @@ spec:
             WORKER="$DH_USR/kubechron-worker:$IMAGE_TAG"
             kubectl -n $NAMESPACE set image deployment/kubechron-backend  api=$DH_USR/kubechron-backend:$IMAGE_TAG
             kubectl -n $NAMESPACE set image deployment/kubechron-frontend web=$DH_USR/kubechron-frontend:$IMAGE_TAG
-            kubectl -n $NAMESPACE set env deployment/kubechron-backend WORKER_IMAGE=$WORKER IMAGE_PULL_POLICY=Always
+            kubectl -n $NAMESPACE set env deployment/kubechron-backend WORKER_IMAGE=$WORKER IMAGE_PULL_POLICY=IfNotPresent
             for cj in $(kubectl -n $NAMESPACE get cronjob -o name); do
               kubectl -n $NAMESPACE patch $cj --type=json -p "[
                 {\\"op\\":\\"replace\\",\\"path\\":\\"/spec/jobTemplate/spec/template/spec/containers/0/image\\",\\"value\\":\\"$WORKER\\"},
