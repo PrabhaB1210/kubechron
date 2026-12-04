@@ -83,7 +83,7 @@ spec:
             printf '{"auths":{"https://index.docker.io/v1/":{"auth":"%s"}}}' "$AUTH" > /kaniko/.docker/config.json
             for c in backend frontend worker; do
               /kaniko/executor --context="dir://$WORKSPACE/$c" --dockerfile="$WORKSPACE/$c/Dockerfile" \
-                --destination="$DH_USR/kubechron-$c:$IMAGE_TAG" --destination="$DH_USR/kubechron-$c:latest"
+                --destination="$DH_USR/kubechron-$c:$IMAGE_TAG" --destination="$DH_USR/kubechron-$c:latest" --cleanup
             done
           '''
         }
