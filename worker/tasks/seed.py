@@ -38,8 +38,11 @@ def run(ctx):
 
     with db() as conn:
         with conn.cursor() as cur:
+            # Existing students keep their data; only a missing e-mail address is filled in
+            # (students created by an older version had none). Addresses edited on the dashboard stay.
             cur.executemany("INSERT INTO students (id, name, department, semester, email) VALUES (%s,%s,%s,%s,%s) "
-                            "ON CONFLICT (id) DO NOTHING", students)
+                            "ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email WHERE students.email IS NULL",
+                            students)
             cur.executemany("INSERT INTO attendance (student_id, class_date, course, status) VALUES (%s,%s,%s,%s) "
                             "ON CONFLICT (student_id, class_date, course) DO NOTHING", rows)
     ctx.log("attendance seeded", students=len(students), records=len(rows))

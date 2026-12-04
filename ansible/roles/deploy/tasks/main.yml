@@ -16,6 +16,33 @@
     kubectl rollout status statefulset/postgres -n {{ k8s_namespace }} --timeout=240s
   changed_when: false
 
+# PostgreSQL runs the schema from /docker-entrypoint-initdb.d only when its volume is empty.
+# If the volume already holds a database (an upgrade, or old data left behind on the minikube
+# node) new columns would be missing. db/schema.sql is idempotent and contains the upgrade
+# statements, so it is simply applied again on every deploy. -h 127.0.0.1 makes psql wait for
+# the real server (during first-time init PostgreSQL only listens on its local socket).
+- name: Apply the database schema (creates new tables, upgrades an older database)
+  ansible.builtin.command:
+    argv:
+      - kubectl
+      - exec
+      - -i
+      - -n
+      - "{{ k8s_namespace }}"
+      - postgres-0
+      - -c
+      - postgres
+      - --
+      - sh
+      - -c
+      - 'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SET client_min_messages = warning" -f -'
+    stdin: "{{ lookup('file', project_root + '/db/schema.sql') }}"
+  register: schema_apply
+  changed_when: false
+  retries: 24
+  delay: 5
+  until: schema_apply.rc == 0
+
 - name: Wait for backend and frontend Deployments
   ansible.builtin.command: >
     kubectl rollout status deployment/{{ item }} -n {{ k8s_namespace }} --timeout=240s
@@ -28,21 +55,70 @@
   changed_when: false
   when: smtp_mode == 'mailhog'
 
-- name: Remove a previous seed Job (Jobs are immutable)
-  kubernetes.core.k8s:
-    state: absent
-    kind: Job
-    name: kubechron-seed
-    namespace: "{{ k8s_namespace }}"
-    delete_options: { propagationPolicy: Background }
-    wait: true
+- name: Load the demo data (seed Job)
   when: seed_demo_data | bool
+  block:
+    - name: Remove a previous seed Job (Jobs are immutable)
+      kubernetes.core.k8s:
+        state: absent
+        kind: Job
+        name: kubechron-seed
+        namespace: "{{ k8s_namespace }}"
+        delete_options: { propagationPolicy: Background }
+        wait: true
 
-- name: Run the seed Job and wait for it to complete
-  kubernetes.core.k8s:
-    state: present
-    src: "{{ manifests_dir }}/08-seed-job.yaml"
-    wait: true
-    wait_condition: { type: Complete, status: "True" }
-    wait_timeout: 300
-  when: seed_demo_data | bool
+    - name: Start the seed Job
+      kubernetes.core.k8s:
+        state: present
+        src: "{{ manifests_dir }}/08-seed-job.yaml"
+
+    # Polls until the Job is Complete OR Failed, so a failing seed stops the play
+    # within seconds instead of waiting for the full timeout.
+    - name: Wait for the seed Job to finish
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - get
+          - job/kubechron-seed
+          - -n
+          - "{{ k8s_namespace }}"
+          - -o
+          - 'jsonpath={.status.conditions[?(@.status=="True")].type}'
+      register: seed_state
+      changed_when: false
+      retries: 72
+      delay: 5
+      until: seed_state.rc == 0 and ('Complete' in seed_state.stdout or 'Failed' in seed_state.stdout)
+
+    - name: Check that the seed Job succeeded
+      ansible.builtin.assert:
+        that: "'Complete' in seed_state.stdout"
+        fail_msg: "The seed Job failed - collecting its logs"
+        quiet: true
+
+  rescue:
+    - name: Collect the seed pods' status
+      ansible.builtin.command: >
+        kubectl get pods -n {{ k8s_namespace }} -l job-name=kubechron-seed -o wide
+      register: seed_pods
+      changed_when: false
+      failed_when: false
+
+    - name: Collect the logs of the newest seed pod
+      ansible.builtin.shell: |
+        pod=$(kubectl get pods -n {{ k8s_namespace }} -l job-name=kubechron-seed \
+              --sort-by=.metadata.creationTimestamp -o name | tail -n 1)
+        [ -n "$pod" ] && kubectl logs -n {{ k8s_namespace }} "$pod" -c task --tail=25
+      register: seed_logs
+      changed_when: false
+      failed_when: false
+
+    - name: The seed Job failed
+      ansible.builtin.fail:
+        msg:
+          - "The seed Job did not complete (conditions: {{ seed_state.stdout | default('unknown') }})."
+          - "{{ seed_pods.stdout_lines | default([]) }}"
+          - "Last log lines of the newest seed pod:"
+          - "{{ seed_logs.stdout_lines | default([]) }}"
+          - "'column ... does not exist' = the database was created by an older version: run teardown.yml, then site.yml."
+          - "Image errors (ErrImagePull / ImagePullBackOff) = the worker image is missing: rerun site.yml without --skip-tags build."

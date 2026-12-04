@@ -2,6 +2,13 @@
 # Removes everything (namespace, jobs, data volumes):
 #     ansible-playbook teardown.yml
 # Keep minikube running; add -e stop_minikube=true to stop it as well.
+#
+# Why the extra volume clean-up: minikube's storage provisioner keeps every volume in
+# /tmp/hostpath-provisioner/<namespace>/<claim name> on the minikube node. It deletes that
+# folder only if it is the same provisioner instance that created it, so after a reboot or
+# `minikube stop/start` the folder (the old database!) stays behind, and the next deploy
+# re-uses it because the path is the same. PostgreSQL then sees a non-empty data folder,
+# skips the schema and keeps the old tables.
 - name: Remove KubeChron
   hosts: control
   gather_facts: false
@@ -16,6 +23,28 @@
         wait: true
         wait_timeout: 180
 
+    - name: Find volumes that belonged to the namespace
+      kubernetes.core.k8s_info:
+        kind: PersistentVolume
+      register: pvs
+
+    - name: Delete volumes left behind (stuck in 'Released')
+      kubernetes.core.k8s:
+        state: absent
+        kind: PersistentVolume
+        name: "{{ item.metadata.name }}"
+      loop: "{{ pvs.resources | selectattr('spec.claimRef', 'defined')
+                | selectattr('spec.claimRef.namespace', 'equalto', k8s_namespace) | list }}"
+      loop_control:
+        label: "{{ item.metadata.name }} (was {{ item.spec.claimRef.name }})"
+
+    - name: Wipe the volume folders on the minikube node
+      ansible.builtin.command: >
+        minikube ssh -p {{ minikube_profile }} --
+        sudo rm -rf /tmp/hostpath-provisioner/{{ k8s_namespace }}
+      when: use_minikube | bool and k8s_namespace | length > 0
+      changed_when: true
+
     - name: Delete rendered manifests
       ansible.builtin.file:
         path: "{{ manifests_dir }}"
@@ -23,5 +52,5 @@
 
     - name: Stop minikube
       ansible.builtin.command: minikube stop -p {{ minikube_profile }}
-      when: stop_minikube | bool and image_builder == 'minikube'
+      when: stop_minikube | bool and use_minikube | bool
       changed_when: true

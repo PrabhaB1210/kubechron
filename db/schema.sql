@@ -1,6 +1,13 @@
 -- KubeChron database schema (college campus data: students, attendance, marks)
 -- Loaded automatically by PostgreSQL on first start (mounted from a ConfigMap
--- into /docker-entrypoint-initdb.d). Every statement is idempotent.
+-- into /docker-entrypoint-initdb.d) AND applied again by Ansible on every
+-- deploy (roles/deploy: "Apply the database schema"). Every statement is
+-- idempotent, so running it on an existing database is safe.
+--
+-- PostgreSQL only runs /docker-entrypoint-initdb.d on an EMPTY data volume, and
+-- CREATE TABLE IF NOT EXISTS never changes a table that is already there. So
+-- when a column is added later it must ALSO be added in the "Upgrades" section
+-- at the bottom, otherwise databases created by an older version miss it.
 
 -- One row per execution of a task (written by the worker pods)
 CREATE TABLE IF NOT EXISTS task_runs (
@@ -92,3 +99,39 @@ CREATE TABLE IF NOT EXISTS audit_log (
     detail  JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log (ts DESC);
+
+-- =====================================================================
+-- Upgrades for databases created by an older KubeChron version.
+-- On a fresh database every statement below is a no-op.
+-- =====================================================================
+SET client_min_messages = warning;   -- hide "column ... already exists, skipping" notices
+
+-- v2 (real e-mail): students get an address, shortage notices record the delivery
+ALTER TABLE students      ADD COLUMN IF NOT EXISTS email          TEXT;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS channel        TEXT NOT NULL DEFAULT 'email';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS status         TEXT NOT NULL DEFAULT 'sent';
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS to_email       TEXT;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS subject        TEXT;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS error          TEXT;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS attendance_pct NUMERIC(5,1);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS created_at     TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS notice_date    DATE;
+UPDATE notifications SET notice_date = created_at::date WHERE notice_date IS NULL;
+ALTER TABLE notifications ALTER COLUMN notice_date SET DEFAULT current_date;
+ALTER TABLE notifications ALTER COLUMN notice_date SET NOT NULL;
+
+-- "one notice per student per day": the shortage-notifier's ON CONFLICT needs this unique key.
+-- Older tables may hold several notices for the same day, so keep only the newest before adding it.
+DO $$
+BEGIN
+    IF to_regclass('notifications_student_id_kind_notice_date_key') IS NULL THEN
+        DELETE FROM notifications a
+              USING notifications b
+              WHERE a.student_id = b.student_id AND a.kind = b.kind
+                AND a.notice_date = b.notice_date AND a.ctid < b.ctid;
+        ALTER TABLE notifications
+            ADD CONSTRAINT notifications_student_id_kind_notice_date_key UNIQUE (student_id, kind, notice_date);
+    END IF;
+END
+$$;
+CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications (created_at DESC);

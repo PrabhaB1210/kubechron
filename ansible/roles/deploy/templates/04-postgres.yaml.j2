@@ -1,6 +1,7 @@
 # PostgreSQL 16 as a StatefulSet with its own persistent volume.
 # The schema ConfigMap is mounted into /docker-entrypoint-initdb.d so the
-# tables are created automatically on first start.
+# tables are created automatically on first start. On later deploys Ansible
+# applies the same (idempotent) schema again to upgrade an existing database.
 apiVersion: v1
 kind: Service
 metadata:
@@ -44,7 +45,9 @@ spec:
             - { name: pgdata, mountPath: /var/lib/postgresql/data }
             - { name: schema, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
           readinessProbe:
-            exec: { command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""] }
+            # TCP on 127.0.0.1: during first-time init the server only listens on its local socket,
+            # so the pod becomes Ready only after the schema has been loaded and the real server is up
+            exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""] }
             initialDelaySeconds: 5
             periodSeconds: 5
           livenessProbe:

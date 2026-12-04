@@ -205,7 +205,8 @@ kubechron/
 | `kubernetes.core` not found | `ansible-galaxy collection install -r ansible/requirements.yml` and `pip install kubernetes`. |
 | No jobs appearing | Check schedules with `kubectl get cronjobs -n kubechron`; demo schedules run every 1–6 minutes. Suspended CronJobs never run. |
 | `unknown field timeZone` | Kubernetes older than 1.27 → `minikube start --kubernetes-version=stable`. |
-| Changed `schema.sql` but no new table | The init script only runs on an empty database: `ansible-playbook teardown.yml` then `site.yml`. |
+| Changed `schema.sql` but no new table/column | `site.yml` re-applies `db/schema.sql` on every deploy, so new tables appear by themselves. A new column on an existing table must also be added in the *Upgrades* section at the end of `schema.sql` (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`). |
+| Seed Job fails with `column ... does not exist` | The database was created by an older version. Re-run `ansible-playbook site.yml` (it upgrades the schema), or start clean with `teardown.yml` then `site.yml`. Teardown also wipes minikube's volume folders, which otherwise survive a minikube restart. |
 | URL from `minikube service` does not open (Windows/macOS) | Use `kubectl port-forward -n kubechron svc/kubechron-frontend 8080:8080`. |
 
 ## 12. Screenshots
