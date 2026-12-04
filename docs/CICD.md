@@ -38,6 +38,14 @@ The **CI/CD** page shows the pipeline, the latest builds, and which image/build/
 7. Click **Build Now** once. After that every `git push` to `main` is picked up within 2 minutes (SCM polling).
    (A GitHub webhook would make it instant but needs a publicly reachable Jenkins.)
 
+## Green ticks on GitHub (commit status)
+Every build reports back to GitHub: a yellow dot while it runs, then a green tick or a red cross next to
+the commit (repo page, Commits, Pull requests). `scripts/github-status.py` calls GitHub's commit-status API;
+the `Jenkinsfile` runs it after Checkout (pending) and in `post` (success / failure).
+It needs a GitHub token allowed to write commit statuses (classic token: `repo` scope; fine-grained:
+*Commit statuses: Read and write*) as `github_token` in `secrets.yml`. It reaches the build pod through the
+`jenkins-secrets` Secret, so no Jenkins restart is needed. Without a token the builds still run, just without ticks.
+
 ## Daily flow
 ```bash
 git add -A && git commit -m "change the attendance threshold" && git push

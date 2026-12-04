@@ -22,6 +22,9 @@ spec:
       image: python:3.12-slim
       command: [sleep]
       args: [infinity]
+      env:                                   # lets scripts/github-status.py put the tick on GitHub
+        - name: GITHUB_TOKEN
+          valueFrom: { secretKeyRef: { name: jenkins-secrets, key: GITHUB_TOKEN, optional: true } }
       resources:
         requests: { cpu: 100m, memory: 256Mi }
         limits:   { cpu: "1",  memory: 768Mi }
@@ -56,8 +59,13 @@ spec:
         checkout scm
         script {
           env.GIT_SHORT = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+          env.GIT_FULL  = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()
+          env.REPO_URL  = sh(script: 'git config --get remote.origin.url', returnStdout: true).trim()
           env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.GIT_SHORT}"
           currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.GIT_SHORT}"
+        }
+        container('python') {
+          sh 'python scripts/github-status.py pending "Build #$BUILD_NUMBER is running" || true'
         }
       }
     }
@@ -114,7 +122,17 @@ spec:
   }
 
   post {
-    success { echo "Deployed ${env.IMAGE_TAG} - open the dashboard's CI/CD page to see it live." }
-    failure { echo 'Pipeline failed - see the stage that turned red.' }
+    success {
+      container('python') {
+        sh 'python scripts/github-status.py success "Tests passed, images pushed and deployed" || true'
+      }
+      echo "Deployed ${env.IMAGE_TAG} - open the dashboard's CI/CD page to see it live."
+    }
+    unsuccessful {
+      container('python') {
+        sh 'python scripts/github-status.py failure "Pipeline failed - see the red stage in Jenkins" || true'
+      }
+      echo 'Pipeline failed - see the stage that turned red.'
+    }
   }
 }

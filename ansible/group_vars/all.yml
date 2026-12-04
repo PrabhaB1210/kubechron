@@ -153,3 +153,4 @@ kubechron_tasks:
 
 # Where rendered manifests are written (handy to inspect or `kubectl apply -f`)
 manifests_dir: "{{ project_root }}/build/manifests"
+github_token: ""   # secrets.yml: GitHub token -> green ticks on commits
